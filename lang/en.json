@@ -34,6 +34,7 @@
   "EMI.Main.RollSpell": "Roll Spell",
   "EMI.Main.GMControls": "GM Controls",
   "EMI.Main.ResetResult": "Reset result and let the player reveal again",
+  "EMI.Main.RerollPending": "A reroll is already in progress for this character.",
   "EMI.Filter.CharacterPreset": "Character-based preset",
   "EMI.Filter.CharacterPresetHint": "Uses total level, classes, weapon and armor proficiencies.",
   "EMI.Filter.AnalyzeCharacter": "Analyze Character",
@@ -150,6 +151,7 @@
   "EMI.Error.NotOwner": "You do not control this character.",
   "EMI.Error.RollNotReleased": "The GM has not released this roll yet.",
   "EMI.Error.NoUnseenItem": "No unseen item matching this character's filters remains.",
+  "EMI.Error.RerollFailed": "The reroll could not be completed. The previous result was preserved when possible.",
   "EMI.Error.ActorLoad": "The participant actor could not be loaded.",
   "EMI.Error.SelectedWeaponNotFound": "The specifically selected base weapon could not be found.",
   "EMI.Error.NoCompatibleBaseWeapon": "No compatible base weapon was found.",
@@ -214,6 +216,8 @@
   "EMI.Error.EnchantmentProfileMissing": "The selected enchantment profile could not be found.",
   "EMI.Error.EnchantmentActivityMissing": "The setup enchantment activity could not be found.",
   "EMI.Error.EnchantmentApplyFailed": "D&D5e did not apply the selected enchantment.",
+  "EMI.Error.EnchantmentRidersFailed": "D&D5e did not resolve the required enchantment components. Delivery was blocked.",
+  "EMI.Error.ScrollNotCreated": "D&D5e cancelled or could not create the spell scroll. No replacement item was delivered.",
   "EMI.Error.EnchantmentValidationFailed": "The created item received a different enchantment profile than requested.",
   "EMI.Error.BaseItemLoad": "The selected base item could not be loaded."
 }

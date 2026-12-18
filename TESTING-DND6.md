@@ -1,5 +1,10 @@
 # EasyMagicItems 1.1.0 — D&D 5e 6.0.3 Runtime Test Plan
 
+Current targeted runtime: Foundry 14.368 / dnd5e 6.0.6. The content counts below
+describe the original 6.0.3 reference set and are not fixed acceptance counts for
+updated compendiums. The new offline suite passes 42 tests; real execution of this
+checklist remains pending. See [current evidence](docs/DND606_VALIDATION.md).
+
 Use a disposable or backed-up test world. Target for this build: Foundry v14.367 with D&D 5e 6.0.3. Keep automatic delivery ON for the inventory tests unless a step says otherwise.
 
 ## 1. Read-only preflight

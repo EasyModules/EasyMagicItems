@@ -55,6 +55,10 @@ World settings are shared by the table. Audio preferences are stored locally for
 
 ## Compatibility and Maintenance
 
+The local 6.0.6 hardening pass adds 42 offline tests and blocks incomplete native
+scroll/enchantment delivery after cancellation or missing required rider components.
+Real Foundry verification remains pending; see [evidence and limits](docs/DND606_VALIDATION.md).
+
 EasyMagicItems supports the existing D&D 5e 5.3.x path and includes capability-based compatibility for D&D 5e 6.x. D&D 5e 6.0.3 itself requires Foundry v14.367 or newer. The manifest keeps D&D 5e 5.3.3 as verified until the runtime regression suite is completed in a clean 6.0.3 world.
 
 EasyMagicItems isolates its most update-sensitive integrations, including compendium indexing, rarity schema differences, D&D 5e Spell List Registry discovery, spell-scroll creation, official Enchant activities/profiles/riders, Foundry sockets, and application rendering.

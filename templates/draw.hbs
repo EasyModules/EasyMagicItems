@@ -123,7 +123,9 @@
           <div class="emi-gm-actions">
             <button data-action="toggle-roll-release" data-token-uuid="{{tokenUuid}}" title="{{#if rollReleased}}{{@root.labels.lockPlayerRoll}}{{else}}{{@root.labels.releasePlayerRoll}}{{/if}}" class="{{#if rollReleased}}is-released{{else}}is-locked{{/if}}"><i class="fa-solid {{#if rollReleased}}fa-lock-open{{else}}fa-lock{{/if}}"></i></button>
             <button data-action="open-item" data-token-uuid="{{tokenUuid}}" title="{{@root.labels.openItemSheet}}" {{#unless canOpenItem}}disabled{{/unless}}><i class="fa-solid fa-book-open"></i></button>
-            <button data-action="reroll" data-token-uuid="{{tokenUuid}}" title="{{@root.labels.resetResult}}" {{#unless revealed}}disabled{{/unless}}><i class="fa-solid fa-rotate-right"></i></button>
+            <span class="emi-reroll-control" title="{{rerollTitle}}">
+              <button data-action="reroll" data-token-uuid="{{tokenUuid}}" aria-label="{{rerollTitle}}" {{#unless canReroll}}disabled{{/unless}}><i class="fa-solid fa-rotate-right"></i></button>
+            </span>
           </div>
         </div>
         {{/each}}

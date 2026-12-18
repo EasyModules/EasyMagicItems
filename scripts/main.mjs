@@ -1,3 +1,10 @@
+import {
+  isExcludedFromRecommendations,
+  maxSpellLevelForProgression,
+  parseScrollLevel,
+  preferCanonicalSources
+} from "./recommendation-utils.mjs";
+
 const MODULE_ID = "easy-magic-items";
 const SOCKET_NAME = `module.${MODULE_ID}`;
 const TEMPLATE = `modules/${MODULE_ID}/templates/draw.hbs`;
@@ -32,6 +39,7 @@ const PACKS = [
 
 const sessions = new Map();
 const applications = new Map();
+const pendingRerolls = new Set();
 let catalogCache = null;
 let catalogBuildPromise = null;
 let scrollCreationQueue = Promise.resolve();
@@ -520,6 +528,7 @@ function normalizeIndexEntry(entry, packInfo) {
     properties: getProperties(entry),
     rules: String(getValue(entry, "system.source.rules", "")),
     identifier: String(getValue(entry, "system.identifier", "")),
+    scrollLevel: category === "scroll" ? parseScrollLevel(entry) : null,
     description,
     materializationMode: setupActivity ? "template" : "ready",
     setupActivityId: String(setupActivity?._id ?? setupActivity?.id ?? ""),
@@ -826,6 +835,14 @@ function recommendationEvaluation(item, filters, profile = null) {
   const warnings = [];
   let score = 50;
 
+  if (isExcludedFromRecommendations(item)) return { eligible: false, score: 0, reasons, warnings };
+  if (item.category === "scroll"
+    && Number.isInteger(item.scrollLevel)
+    && Number.isInteger(profile?.maxRecommendedSpellLevel)
+    && item.scrollLevel > profile.maxRecommendedSpellLevel) {
+    return { eligible: false, score: 0, reasons, warnings };
+  }
+
   if (filters.characterClasses?.length && item.classRestrictions?.length) {
     if (!item.classRestrictions.some(cls => filters.characterClasses.includes(cls))) {
       return { eligible: false, score: 0, reasons, warnings: [i18nFormat("EMI.Recommendation.RequiresClasses", { classes: item.classRestrictions.map(classLabel).join(i18n("EMI.Common.Or")) })] };
@@ -891,12 +908,15 @@ function filterCatalog(items, filters) {
   const permanence = new Set(filters.permanence ?? []);
   const attunement = String(filters.attunement ?? "any");
 
-  const matching = items.filter(item => {
+  // Resolve duplicate names inside the selected sources before applying rarity
+  // or recommendation filters. Otherwise an outdated low-rarity legacy copy
+  // can survive after the preferred modern copy has been filtered out.
+  const canonicalItems = preferCanonicalSources(items, [...sources]);
+  const matching = canonicalItems.filter(item => {
     // Safety invariant: an item that looks acquisition-time configurable but has
     // no resolver must never be granted as a raw template. It stays out of pools
     // until a resolver is implemented.
     if (item.resolutionUnsupported) return false;
-    if (sources.size && !sources.has(item.packId)) return false;
     if (rarities.size && !itemMatchesRarityFilter(item, [...rarities])) return false;
     if (categories.size && !categories.has(item.category)) return false;
     if (permanence.size) {
@@ -925,16 +945,7 @@ function filterCatalog(items, filters) {
     return true;
   });
 
-  // Deduplicate only after source selection. This preserves SRD versions when
-  // the 2024 pack is disabled, while still preferring 2024 when both are used.
-  const deduped = new Map();
-  for (const item of matching) {
-    const current = deduped.get(item.normalizedName);
-    if (!current || item.sourcePriority > current.sourcePriority) {
-      deduped.set(item.normalizedName, item);
-    }
-  }
-  return [...deduped.values()];
+  return matching;
 }
 
 function randomChoice(array) {
@@ -1451,12 +1462,6 @@ async function reserveRandomItem(session, tokenUuid) {
   return reserved;
 }
 
-function parseScrollLevel(item) {
-  const match = String(item?.name ?? "").match(/(?:level|,)?\s*(cantrip|[1-9](?:st|nd|rd|th)?)/i);
-  if (!match) return null;
-  return match[1].toLowerCase() === "cantrip" ? 0 : Number.parseInt(match[1], 10);
-}
-
 function isMagicItemTemplateDocument(document) {
   return Boolean(getSetupEnchantActivityData(document));
 }
@@ -1636,6 +1641,8 @@ class MagicItemDrawApplication extends Application {
       const rawResult = session.results?.[participant.tokenUuid] ?? null;
       const result = rawResult ? { ...rawResult, rarityLabel: rarityLabel(rawResult.rarity), categoryLabel: categoryLabel(rawResult.category) } : null;
       const revealing = (session.revealing ?? []).includes(participant.tokenUuid);
+      const rerollCandidateCount = result ? viableCandidates(session, participant.tokenUuid).length : 0;
+      const rerollPending = pendingRerolls.has(`${session.id}:${participant.tokenUuid}`);
       const preference = finalPreference(session, participant.tokenUuid);
       const baseChoice = preference.itemBase ?? (result?.category === "weapon" ? preference.weaponBase : "random") ?? "random";
       const finalKindTemplate = result?.finalKind === "template" || result?.finalKind === "weapon";
@@ -1654,6 +1661,14 @@ class MagicItemDrawApplication extends Application {
         canDraw: introComplete && !result && !revealing && (game.user.isGM || (actor?.isOwner && session.rollPermissions?.[participant.tokenUuid])),
         canOpenItem: Boolean(result) && !resultNeedsFinalization(result),
         canFinalize: Boolean(result?.pendingFinal) && !revealing && (game.user.isGM || actor?.isOwner),
+        canReroll: Boolean(result) && !revealing && !rerollPending && rerollCandidateCount > 0,
+        rerollTitle: !result
+          ? i18n("EMI.Main.ResetResult")
+          : rerollPending
+            ? i18n("EMI.Main.RerollPending")
+            : rerollCandidateCount > 0
+              ? i18n("EMI.Main.ResetResult")
+              : i18n("EMI.Error.NoUnseenItem"),
         finalButtonLabel: result?.finalKind === "scroll" ? i18n("EMI.Main.RollSpell") : templateButtonLabel,
         finalKindTemplate,
         finalKindWeapon: result?.finalKind === "weapon" || (finalKindTemplate && result?.category === "weapon"),
@@ -2025,8 +2040,20 @@ class MagicItemDrawApplication extends Application {
     });
     html.find("[data-action='reroll']").on("click", async event => {
       if (!game.user.isGM) return;
-      event.currentTarget.disabled = true;
-      await gmReroll(this.sessionId, event.currentTarget.dataset.tokenUuid);
+      const button = event.currentTarget;
+      if (button.disabled) return;
+      button.disabled = true;
+      try {
+        await gmReroll(this.sessionId, button.dataset.tokenUuid);
+      } catch (error) {
+        console.error(`${MODULE_ID} | Could not reroll magic item`, error);
+        ui.notifications.error(i18n("EMI.Error.RerollFailed"));
+      } finally {
+        // A successful reroll renders a replacement DOM. If this exact button
+        // is still present, the operation exited early or failed and it must
+        // never remain permanently disabled.
+        if (button.isConnected) button.disabled = false;
+      }
     });
     html.find("[data-action='toggle-roll-release']").on("click", async event => {
       if (!game.user.isGM) return;
@@ -2266,23 +2293,47 @@ async function removeGrantedItem(result) {
 }
 
 async function gmReroll(sessionId, tokenUuid) {
+  const rerollKey = `${sessionId}:${tokenUuid}`;
+  if (pendingRerolls.has(rerollKey)) {
+    ui.notifications.warn(i18n("EMI.Main.RerollPending"));
+    return false;
+  }
   const session = sessions.get(sessionId);
   const previous = session?.results?.[tokenUuid];
-  if (!game.user.isGM || !previous) return;
+  if (!game.user.isGM || !previous) return false;
 
   // Check before clearing the result so the GM never strands the participant.
   if (!viableCandidates(session, tokenUuid).length) {
-    return ui.notifications.warn(i18n("EMI.Error.NoUnseenItem"));
+    ui.notifications.warn(i18n("EMI.Error.NoUnseenItem"));
+    return false;
   }
 
-  await removeGrantedItem(previous);
-  session.summaryPosted = false;
-  session.summaryPosting = false;
-  delete session.results[tokenUuid];
+  pendingRerolls.add(rerollKey);
+  const previousSummaryPosted = session.summaryPosted;
+  const previousSummaryPosting = session.summaryPosting;
+  try {
+    session.summaryPosted = false;
+    session.summaryPosting = false;
+    delete session.results[tokenUuid];
 
-  // Reroll now resets the card. The player gets to press Reveal Item again,
-  // preserving the shared-table experience instead of auto-revealing for them.
-  await syncSession(session, "reroll");
+    // Reroll now resets the card. The player gets to press Reveal Item again,
+    // preserving the shared-table experience instead of auto-revealing for them.
+    try {
+      await syncSession(session, "reroll");
+    } catch (error) {
+      session.results[tokenUuid] = previous;
+      session.summaryPosted = previousSummaryPosted;
+      session.summaryPosting = previousSummaryPosting;
+      // syncSession broadcasts before rendering locally. Repair connected
+      // clients too if that local render fails after the broadcast.
+      game.socket.emit(SOCKET_NAME, { action: "sync", session: sessionForSocket(session) });
+      throw error;
+    }
+    await removeGrantedItem(previous);
+    return true;
+  } finally {
+    pendingRerolls.delete(rerollKey);
+  }
 }
 
 function randomDocumentId() {
@@ -2825,11 +2876,40 @@ async function createLegacyEnchantment(template, profileId, created) {
   return enchantment;
 }
 
-async function materializeEnchantmentRiders(enchantment, activity, profileId) {
+function enchantmentHasMaterializedRiders(created, enchantment) {
+  const id = enchantment?.id ?? null;
+  const uuid = enchantment?.uuid ?? null;
+  if (!created || (!id && !uuid)) return false;
+  const matchesDep = doc => {
+    const dep = doc?.flags?.dnd5e?.dependentOn ?? getValue(doc, "flags.dnd5e.dependentOn", null);
+    return Boolean(dep && (dep === id || dep === uuid));
+  };
+  for (const act of collectionValues(created?.system?.activities)) {
+    if (matchesDep(act)) return true;
+  }
+  for (const eff of collectionValues(created?.effects)) {
+    if (eff === enchantment || eff?.id === id) continue;
+    if (matchesDep(eff)) return true;
+  }
+  for (const item of collectionValues(created?.actor?.items)) {
+    if (item === created || item?.id === created?.id) continue;
+    if (matchesDep(item)) return true;
+  }
+  return false;
+}
+
+async function materializeEnchantmentRiders(enchantment, activity, profileId, { required = false, created = null } = {}) {
   if (!enchantment) return false;
-  const options = { dnd5e: { enchantmentProfile: profileId, activityId: activityId(activity) } };
+  // On D&D5e 6.1+, ActiveEffect5e._onCreateOperation automatically runs
+  // collectRiders + modifyBatch during applyEnchantment. Avoid duplicating
+  // rider activities, effects, or items when they are already present.
+  if (created && enchantmentHasMaterializedRiders(created, enchantment)) return true;
+  const options = { dnd5e: { enchantmentProfile: profileId, activityId: activityId(activity), item: activity?.item } };
   if (typeof enchantment.system?.collectRiders === "function" && typeof foundry.documents?.modifyBatch === "function") {
     const batch = await enchantment.system.collectRiders(options);
+    if (!Array.isArray(batch) || (required && !batch.length)) {
+      throw new Error(i18n("EMI.Error.EnchantmentRidersFailed", "D&D5e did not resolve the required enchantment components. Delivery was blocked."));
+    }
     if (batch?.length) await foundry.documents.modifyBatch(batch);
     return true;
   }
@@ -2974,11 +3054,11 @@ async function materializeMagicItem(session, tokenUuid, result) {
       enchantment = await createLegacyEnchantment(template, profileId, created);
     }
 
-    const ridersHandled = await materializeEnchantmentRiders(enchantment, activity, profileId);
     const selectedProfile = profiles.find(profile => profile.id === profileId);
     const hasRiders = Object.values(selectedProfile?.riders ?? {}).some(entries => collectionValues(entries).length);
+    const ridersHandled = await materializeEnchantmentRiders(enchantment, activity, profileId, { required: hasRiders, created });
     if (hasRiders && !ridersHandled) {
-      console.warn(`${MODULE_ID} | The selected enchantment has riders, but this D&D5e version exposes no rider materialization API.`);
+      throw new Error(i18n("EMI.Error.EnchantmentRidersFailed", "D&D5e did not resolve the required enchantment components. Delivery was blocked."));
     }
 
     const appliedProfile = enchantment?.flags?.dnd5e?.enchantmentProfile
@@ -3016,17 +3096,16 @@ async function materializeScroll(session, tokenUuid, result) {
   const spell = randomChoice(candidates);
   if (!spell) throw new Error(i18n("EMI.Error.NoMatchingSpell"));
   const spellDocument = await fromUuid(spell.uuid);
+  if (!spellDocument) throw new Error(i18n("EMI.Error.ItemSheetLoad"));
   let scrollData = null;
+  let nativeAttempted = false;
   const Item5e = globalThis.dnd5e?.documents?.Item5e;
-  if (Item5e?.createScrollFromCompendiumSpell && String(spell.uuid).startsWith("Compendium.")) {
-    try {
-      const generated = await Item5e.createScrollFromCompendiumSpell(spell.uuid, { dialog: false, level: result.scrollLevel });
-      scrollData = generated?.toObject ? generated.toObject() : generated;
-    } catch (error) {
-      console.warn(`${MODULE_ID} | createScrollFromCompendiumSpell failed; falling back to createScrollFromSpell.`, error);
-    }
-  }
-  if (!scrollData && Item5e?.createScrollFromSpell) {
+  if (typeof Item5e?.createScrollFromCompendiumSpell === "function" && String(spell.uuid).startsWith("Compendium.")) {
+    nativeAttempted = true;
+    const generated = await Item5e.createScrollFromCompendiumSpell(spell.uuid, { dialog: false, level: result.scrollLevel });
+    scrollData = generated?.toObject ? generated.toObject() : generated;
+  } else if (typeof Item5e?.createScrollFromSpell === "function") {
+    nativeAttempted = true;
     const createScroll = async () => Item5e.createScrollFromSpell(
       spellDocument,
       {},
@@ -3038,6 +3117,11 @@ async function materializeScroll(session, tokenUuid, result) {
     scrollData = generated?.toObject ? generated.toObject() : generated;
   }
   if (!scrollData) {
+    // A native helper may return nothing when a hook cancels creation. Never
+    // retry another helper or disguise a generic template as a resolved scroll.
+    if (nativeAttempted || Number.parseInt(game.system?.version ?? "0", 10) >= 6) {
+      throw new Error(i18n("EMI.Error.ScrollNotCreated", "D&D5e cancelled or could not create the spell scroll. No replacement item was delivered."));
+    }
     const template = await fromUuid(result.uuid);
     scrollData = template.toObject();
     scrollData.name = i18nFormat("EMI.Common.SpellScrollOf", { spell: spellDocument.name });
@@ -3233,7 +3317,15 @@ function actorClassProfile(actor) {
   const armorProf = setValues(actor?.system?.traits?.armorProf?.value).map(normalizeName);
   const spellcasting = Boolean(actor?.system?.attributes?.spellcasting) || classes.some(cls => FULL_CASTERS.has(cls) || HALF_CASTERS.has(cls));
   const arcane = classes.some(cls => ["artificer", "bard", "sorcerer", "warlock", "wizard"].includes(cls));
-  return { classes, level, weaponProf, armorProf, spellcasting, arcane };
+  const classSpellLevels = classItems
+    .map(item => maxSpellLevelForProgression(
+      item.system?.levels,
+      item.spellcasting?.progression ?? item.system?.spellcasting?.progression,
+      CONFIG.DND5E?.spellcasting ?? {}
+    ))
+    .filter(value => Number.isInteger(value));
+  const maxRecommendedSpellLevel = classSpellLevels.length ? Math.max(...classSpellLevels) : null;
+  return { classes, level, weaponProf, armorProf, spellcasting, arcane, maxRecommendedSpellLevel };
 }
 
 

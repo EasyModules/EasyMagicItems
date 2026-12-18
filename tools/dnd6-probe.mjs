@@ -144,10 +144,13 @@
 
     const item5e = globalThis.dnd5e?.documents?.Item5e;
     if (typeof item5e?.createScrollFromCompendiumSpell === "function") pass("Modern scroll helper", "createScrollFromCompendiumSpell is available.");
-    else warn("Modern scroll helper", "Unavailable; EasyMagicItems will use createScrollFromSpell/manual fallback.");
+    else warn("Modern scroll helper", "Unavailable; createScrollFromSpell is used only if exposed. D&D5e 6 does not use a manual generic-scroll substitute.");
 
     if (typeof item5e?.createScrollFromSpell === "function") pass("Scroll fallback helper", "createScrollFromSpell is available.");
     else warn("Scroll fallback helper", "System scroll helper unavailable.");
+    if (dnd6 && typeof item5e?.createScrollFromCompendiumSpell !== "function" && typeof item5e?.createScrollFromSpell !== "function") {
+      fail("Native scroll support", "No native scroll creation helper is available; scroll delivery is blocked.");
+    }
 
     if (dnd6) {
       const flame = byName("Flame Tongue");

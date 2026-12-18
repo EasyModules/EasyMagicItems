@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.1.1 (2026-12-18)
+
+- **D&D5e 6.1.1 & Foundry 14.371 Compatibility:** Detects enchantment riders already materialized automatically by `ActiveEffect5e._onCreateOperation` during `applyEnchantment` on D&D5e 6.1+, preventing duplicate rider activities, effects, or items while preserving explicit `collectRiders` + `modifyBatch` handling on D&D5e 6.0.x and legacy fallback on 5.3.x.
+- Selects a native spell-scroll helper by capability before creation. A cancellation or error no longer retries another helper or turns a generic template into an apparently resolved scroll. On 6.x, missing native helpers block delivery; the older manual path remains only on legacy systems without helper APIs.
+- Required enchantment riders must be handled by the native API; an unavailable API, malformed batch or empty required batch blocks finalization and enters existing staging-item cleanup instead of marking an incomplete item resolved.
+- Updated manifest verified compatibility to Foundry `14.371` and D&D5e `6.1.1`.
+- 42/42 offline contract tests pass against D&D5e `6.1.1` plus live Foundry `14.371` / `dnd5e 6.1.1` verification.
+
 
 ## 1.1.0
 

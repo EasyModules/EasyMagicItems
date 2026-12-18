@@ -59,7 +59,20 @@ Profiles that represent genuine variants remain available. Static fixtures confi
 
 When available, spell selection uses `dnd5e.registry.spellLists` rather than `system.sourceClass`. This supports the D&D 5e 6 schema and spell lists registered by the official Player's Handbook module. Legacy compendium metadata remains as a fallback for older systems.
 
-Scroll creation prefers `Item5e.createScrollFromCompendiumSpell`, then `createScrollFromSpell`, then the existing manual fallback.
+Scroll creation selects `Item5e.createScrollFromCompendiumSpell` when available for
+compendium spells, otherwise `createScrollFromSpell`. Selection is by capability,
+not by retrying after a native cancellation/error. A native attempt that returns no
+data blocks delivery. On dnd5e 6, absence of both APIs also blocks delivery; the
+manual fallback remains only for older systems without those helper capabilities.
+
+### Targeted 6.0.6 hardening — 19 November 2026
+
+Required enchantment riders cannot be silently skipped. Missing rider support,
+malformed native batches and empty required batches now block finalization and run
+the staging-item cleanup. Forty-two offline tests pass, including the four existing
+recommendation regressions; this is not a functional Foundry certification. See
+[validation evidence](docs/DND606_VALIDATION.md). Manifest version and `verified`
+are unchanged.
 
 ### Transaction safety
 
