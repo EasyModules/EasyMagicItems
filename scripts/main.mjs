@@ -33,9 +33,19 @@ const FULL_CASTERS = new Set(["bard", "cleric", "druid", "sorcerer", "warlock", 
 const HALF_CASTERS = new Set(["artificer", "paladin", "ranger"]);
 
 const PACKS = [
-  { id: "dnd5e.items", labelKey: "EMI.Source.SRDItems", priority: 1 },
-  { id: "dnd5e.equipment24", labelKey: "EMI.Source.Equipment2024", priority: 2 }
+  { id: "dnd5e.items", labelKey: "EMI.Source.SRDItems", priority: 1, modern: false },
+  { id: "dnd5e.equipment24", labelKey: "EMI.Source.Equipment2024", priority: 2, modern: true },
+  { id: "dnd-players-handbook.equipment", labelKey: "EMI.Source.PHB2024", priority: 3, modern: true },
+  { id: "dnd-dungeon-masters-guide.equipment", labelKey: "EMI.Source.DMG2024", priority: 4, modern: true }
 ];
+
+function isModernEquipmentPack(packInfo) {
+  const id = String(packInfo?.id ?? "");
+  return Boolean(packInfo?.modern)
+    || id === "dnd5e.equipment24"
+    || id === "dnd-dungeon-masters-guide.equipment"
+    || id === "dnd-players-handbook.equipment";
+}
 
 const sessions = new Map();
 const applications = new Map();
@@ -274,11 +284,11 @@ function detectResolutionSpec(entry, packInfo, { setupActivity = null, profiles 
   }
 
   if (identifier === "potion-of-resistance") return { kind: "effect-table", tableUuid };
-  if (identifier === "carpet-of-flying" && packInfo.id === "dnd5e.equipment24") return { kind: "activity-table", tableUuid, selector: "size" };
-  if (identifier === "manual-of-golems") return { kind: packInfo.id === "dnd5e.equipment24" ? "activity-table" : "legacy-manual", tableUuid, selector: "golem" };
+  if (identifier === "carpet-of-flying" && isModernEquipmentPack(packInfo)) return { kind: "activity-table", tableUuid, selector: "size" };
+  if (identifier === "manual-of-golems") return { kind: isModernEquipmentPack(packInfo) ? "activity-table" : "legacy-manual", tableUuid, selector: "golem" };
   if (identifier === "ring-of-elemental-command" && name === "ring of elemental command") {
     const choices = extractUuidReferences(description)
-      .filter(ref => /ring/i.test(ref.label) && /dnd5e\.equipment24\.Item\./i.test(ref.uuid))
+      .filter(ref => /ring/i.test(ref.label) && /(?:dnd5e\.equipment24|dnd-dungeon-masters-guide\.equipment)\.Item\./i.test(ref.uuid))
       .map(ref => ({ uuid: ref.uuid, label: ref.label }));
     return { kind: "replacement-choice", choices };
   }
@@ -292,7 +302,7 @@ function detectResolutionSpec(entry, packInfo, { setupActivity = null, profiles 
   if (identifier === "bag-of-beans") return { kind: "initial-quantity", mode: "bag-beans", unit: "beans", removeActivity: "Count Beans" };
   if (identifier === "deck-of-illusions") return { kind: "initial-quantity", mode: "deck-illusions", unit: "cards", removeActivity: "Count Number of Cards" };
   if (identifier === "sovereign-glue") return { kind: "initial-quantity", mode: "d6-plus-1", unit: "ounces", removeActivity: "Determine Ounces" };
-  if (identifier === "universal-solvent" && packInfo.id === "dnd5e.equipment24") return { kind: "initial-quantity", mode: "d6-plus-1", unit: "ounces", removeActivity: "Determine Ounces" };
+  if (identifier === "universal-solvent" && isModernEquipmentPack(packInfo)) return { kind: "initial-quantity", mode: "d6-plus-1", unit: "ounces", removeActivity: "Determine Ounces" };
   if (identifier === "deck-of-many-things" && packInfo.id === "dnd5e.items") return { kind: "initial-quantity", mode: "deck-many-things", unit: "cards" };
 
   if (packInfo.id === "dnd5e.items" && /(?:^|-)armor-of-resistance$/.test(identifier)) return { kind: "legacy-resistance", tableUuid };
@@ -481,7 +491,7 @@ function normalizeIndexEntry(entry, packInfo) {
   // the generic Ring of Elemental Command. Keeping both the parent and these
   // support documents in the draw pool would double-count the same magic item
   // and could allow duplicate concrete results in one session.
-  if (packInfo.id === "dnd5e.equipment24" && resolutionIdentifier === "ring-of-elemental-command" && normalizeName(entry.name) !== "ring of elemental command") {
+  if (isModernEquipmentPack(packInfo) && resolutionIdentifier === "ring-of-elemental-command" && normalizeName(entry.name) !== "ring of elemental command") {
     return null;
   }
   const directRarities = getItemRarities(entry);
@@ -619,7 +629,8 @@ async function collectRegistrySpells() {
 async function collectLegacySpells(fields) {
   const spells = [];
   for (const pack of game.packs) {
-    if (pack.documentName !== "Item" || !String(pack.collection).startsWith("dnd5e.")) continue;
+    const col = String(pack.collection ?? "");
+    if (pack.documentName !== "Item" || (!col.startsWith("dnd5e.") && col !== "dnd-players-handbook.spells")) continue;
     let index;
     try { index = await pack.getIndex({ fields }); } catch (_error) { continue; }
     for (const entry of index) {
@@ -634,11 +645,11 @@ async function collectLegacySpells(fields) {
         name: String(entry.name ?? i18n("EMI.Common.Spell")),
         normalizedName: normalizeName(entry.name),
         level: Number(getValue(entry, "system.level", 0)),
-        school: String(getValue(entry, "system.school", "")),
+        school: String(entry.school ?? getValue(entry, "system.school", "")),
         classes: classes.map(value => normalizeName(value)).filter(Boolean),
         img: String(entry.img ?? "icons/svg/book.svg"),
         rules: String(getValue(entry, "system.source.rules", "")),
-        sourcePriority: pack.collection === "dnd5e.spells24" ? 2 : 1
+        sourcePriority: col === "dnd-players-handbook.spells" ? 3 : col === "dnd5e.spells24" ? 2 : 1
       });
     }
   }
@@ -678,28 +689,29 @@ async function buildCatalog({ force = false } = {}) {
         console.warn(`${MODULE_ID} | Could not index compendium: ${packInfo.id}`, error);
         continue;
       }
-      for (const entry of index) {
-        // Compendium indexes do not reliably include the nested ActiveEffect
-        // change data referenced by EnchantActivity profiles. That metadata is
-        // required to distinguish true materialization profiles from
-        // supplemental profiles (for example Hammer of Thunderbolts) and to
-        // recover profile-specific rarity/riders. Hydrate only entries that
-        // expose an enchant activity in the index; this is a small subset of
-        // the official equipment pack and keeps the general catalog fast.
+      const indexEntries = Array.from(index);
+      const hydrateQueue = [];
+      for (const entry of indexEntries) {
         const hasEnchantActivity = getRawActivities(entry).some(activity => String(activity?.type ?? "") === "enchant");
-        let catalogSource = entry;
-        if (hasEnchantActivity) {
+        if (hasEnchantActivity && (entry._id ?? entry.id)) hydrateQueue.push(entry);
+      }
+      const hydratedById = new Map();
+      const BATCH_SIZE = 12;
+      for (let i = 0; i < hydrateQueue.length; i += BATCH_SIZE) {
+        const slice = hydrateQueue.slice(i, i + BATCH_SIZE);
+        await Promise.all(slice.map(async entry => {
           const id = entry._id ?? entry.id;
-          if (id) {
-            try {
-              const document = await pack.getDocument(id);
-              if (document) catalogSource = document.toObject();
-            } catch (error) {
-              console.warn(`${MODULE_ID} | Could not hydrate enchantment template: ${packInfo.id}.${id}`, error);
-            }
+          try {
+            const document = await pack.getDocument(id);
+            if (document) hydratedById.set(id, document.toObject());
+          } catch (error) {
+            console.warn(`${MODULE_ID} | Could not hydrate enchantment template: ${packInfo.id}.${id}`, error);
           }
-        }
-
+        }));
+      }
+      for (const entry of indexEntries) {
+        const id = entry._id ?? entry.id;
+        const catalogSource = (id && hydratedById.get(id)) || entry;
         const normalized = normalizeIndexEntry(catalogSource, packInfo);
         if (normalized) all.push(normalized);
         const base = normalizeBaseItemEntry(catalogSource, packInfo);

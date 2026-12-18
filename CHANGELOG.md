@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.2.0 (2026-12-18)
+
+- **Official 2024 Books Support (DMG 2024 & PHB 2024):** Added `dnd-dungeon-masters-guide.equipment` (priority 4) and `dnd-players-handbook.equipment` (priority 3) to the magic-item and base-item catalog packs alongside SRD 2024 (`dnd5e.equipment24`) and SRD 2014 (`dnd5e.items`). Generalized modern 2024 resolution specs (`Carpet of Flying`, `Manual of Golems`, `Universal Solvent`, `Ring of Elemental Command`) and legacy spell fallback (`dnd-players-handbook.spells`) to cover the official 2024 books.
+- **Faster Catalog Indexing:** Replaced sequential enchantment-template hydration with parallel batched `Promise.all` loading (batch size 12) for noticeably faster first-open catalog builds when DMG 2024 is enabled.
+- **Full Brazilian Portuguese Localization:** Added `lang/pt-BR.json` and registered `pt-BR` in `module.json`.
+
 ## 1.1.1 (2026-12-18)
 
 - **D&D5e 6.1.1 & Foundry 14.371 Compatibility:** Detects enchantment riders already materialized automatically by `ActiveEffect5e._onCreateOperation` during `applyEnchantment` on D&D5e 6.1+, preventing duplicate rider activities, effects, or items while preserving explicit `collectRiders` + `modifyBatch` handling on D&D5e 6.0.x and legacy fallback on 5.3.x.
